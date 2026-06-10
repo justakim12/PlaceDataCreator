@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign &amp; Location Extractor</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --blue:       #2563eb;
+      --blue-dark:  #1d4ed8;
+      --blue-light: #eff6ff;
+      --green:      #16a34a;
+      --green-bg:   #dcfce7;
+      --amber:      #92400e;
+      --amber-bg:   #fef3c7;
+      --red:        #dc2626;
+      --red-bg:     #fee2e2;
+      --bg:         #f1f5f9;
+      --white:      #ffffff;
+      --text:       #0f172a;
+      --muted:      #64748b;
+      --border:     #e2e8f0;
+      --radius:     14px;
+      --shadow:     0 1px 3px rgba(0,0,0,.1), 0 1px 2px rgba(0,0,0,.06);
+      --shadow-lg:  0 8px 24px rgba(0,0,0,.1);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── HEADER ── */
+    .app-header {
+      background: var(--blue);
+      color: #fff;
+      padding: 14px 16px;
+      position: sticky;
+      top: 0;
+      z-index: 300;
+      box-shadow: var(--shadow-lg);
+    }
+    .app-header h1 { font-size: 17px; font-weight: 700; }
+    .app-header p  { font-size: 12px; opacity: .75; margin-top: 2px; }
+
+    /* ── CONTAINER ── */
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 20px 14px 48px;
+    }
+
+    /* ── BUTTONS ── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 11px 20px; border-radius: 10px; border: none;
+      font-size: 14px; font-weight: 600; cursor: pointer;
+      transition: background .15s, transform .1s;
+      touch-action: manipulation;
+    }
+    .btn:active { transform: scale(.97); }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-primary:hover { background: var(--blue-dark); }
+    .btn-ghost {
+      background: transparent; color: var(--blue);
+      border: 1.5px solid var(--blue);
+    }
+    .btn-ghost:hover { background: var(--blue-light); }
+
+    /* ── UPLOAD ZONE ── */
+    #upload-section {
+      background: var(--white);
+      border: 2.5px dashed var(--blue);
+      border-radius: var(--radius);
+      padding: 52px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: background .2s, border-color .2s;
+      touch-action: manipulation;
+    }
+    #upload-section.drag-over {
+      background: var(--blue-light);
+      border-color: var(--blue-dark);
+    }
+    #upload-section .up-icon  { font-size: 54px; margin-bottom: 14px; }
+    #upload-section h2        { font-size: 20px; color: var(--blue); margin-bottom: 8px; }
+    #upload-section .sub-text { font-size: 14px; color: var(--muted); margin-bottom: 22px; }
+    #file-input { display: none; }
+
+    /* ── MAIN SECTION ── */
+    #main-section { display: none; }
+
+    /* ── PROGRESS ── */
+    #progress-section {
+      background: var(--white);
+      border-radius: var(--radius);
+      padding: 18px 16px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+    }
+    .prog-header {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 10px;
+    }
+    .prog-header .label { font-size: 14px; font-weight: 600; }
+    .prog-header .count { font-size: 13px; color: var(--muted); }
+    .prog-track {
+      background: var(--border); border-radius: 99px;
+      height: 8px; overflow: hidden;
+    }
+    .prog-fill {
+      height: 100%; background: var(--blue); border-radius: 99px;
+      transition: width .3s ease; width: 0%;
+    }
+    .prog-file {
+      font-size: 11px; color: var(--muted); margin-top: 7px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* ── CONTROLS (post-processing) ── */
+    #controls-section { display: none; margin-bottom: 16px; }
+
+    .stats-bar {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 10px; margin-bottom: 12px;
+    }
+    .stats-text { font-size: 13px; color: var(--muted); }
+
+    .tab-bar {
+      display: flex; background: var(--white);
+      border-radius: 12px; padding: 4px;
+      box-shadow: var(--shadow); margin-bottom: 12px;
+    }
+    .tab-btn {
+      flex: 1; padding: 10px 8px; border: none; background: none;
+      border-radius: 9px; font-size: 14px; font-weight: 500;
+      cursor: pointer; color: var(--muted); transition: all .2s;
+      touch-action: manipulation;
+    }
+    .tab-btn.active { background: var(--blue); color: #fff; }
+
+    .filter-row {
+      display: flex; align-items: center; gap: 10px;
+      flex-wrap: wrap; padding: 8px 0;
+    }
+    .filter-label {
+      display: flex; align-items: center; gap: 9px;
+      font-size: 13px; color: var(--muted);
+      cursor: pointer; user-select: none;
+    }
+    .pill-toggle {
+      width: 40px; height: 22px; background: var(--border);
+      border-radius: 99px; position: relative; cursor: pointer;
+      border: none; flex-shrink: 0; transition: background .2s;
+      touch-action: manipulation;
+    }
+    .pill-toggle::after {
+      content: ''; position: absolute;
+      width: 18px; height: 18px; background: #fff;
+      border-radius: 50%; top: 2px; left: 2px;
+      transition: left .2s; box-shadow: 0 1px 3px rgba(0,0,0,.25);
+    }
+    .pill-toggle.on { background: var(--blue); }
+    .pill-toggle.on::after { left: 20px; }
+
+    /* ── CARDS GRID ── */
+    #cards-view {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 14px;
+    }
+    @media (max-width: 340px) {
+      #cards-view { grid-template-columns: 1fr; }
+    }
+
+    .result-card {
+      background: var(--white);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      transition: box-shadow .2s, transform .2s;
+    }
+    .result-card:hover { box-shadow: var(--shadow-lg); transform: translateY(-1px); }
+    .result-card.dimmed { opacity: .5; }
+
+    .card-img {
+      width: 100%; height: 195px; object-fit: cover; display: block;
+    }
+    .card-body { padding: 13px; }
+    .card-fname {
+      font-size: 11px; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      margin-bottom: 8px;
+    }
+
+    .badge-row { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
+    .badge {
+      font-size: 11px; padding: 2px 9px; border-radius: 99px; font-weight: 500;
+    }
+    .badge-sign   { background: var(--green-bg); color: var(--green); }
+    .badge-nosign { background: var(--amber-bg); color: var(--amber); }
+    .badge-nogps  { background: var(--red-bg);   color: var(--red);   }
+
+    .data-row {
+      display: flex; gap: 8px; align-items: flex-start;
+      margin-bottom: 7px; font-size: 13px;
+    }
+    .data-lbl {
+      font-size: 10px; font-weight: 700; color: var(--muted);
+      min-width: 24px; padding-top: 2px; text-transform: uppercase;
+      flex-shrink: 0;
+    }
+    .data-val {
+      flex: 1; line-height: 1.4; color: var(--text); word-break: break-word;
+    }
+    .data-val.rtl { direction: rtl; text-align: right; font-size: 14px; }
+    .data-empty { color: var(--muted); font-style: italic; font-size: 12px; }
+
+    /* ── MAP ── */
+    #map-view { display: none; }
+    #map-el {
+      height: 430px; border-radius: var(--radius);
+      overflow: hidden; box-shadow: var(--shadow);
+    }
+    @media (max-width: 600px) { #map-el { height: 310px; } }
+
+    #no-map-msg {
+      display: none; flex-direction: column;
+      align-items: center; justify-content: center;
+      background: var(--white); border-radius: var(--radius);
+      box-shadow: var(--shadow); padding: 48px 24px;
+      gap: 10px; text-align: center; color: var(--muted);
+    }
+    #no-map-msg .icon { font-size: 42px; }
+    #no-map-msg p     { font-size: 14px; }
+
+    .map-sub-grid {
+      margin-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 10px;
+    }
+    .mini-card {
+      background: var(--white); border-radius: 10px; overflow: hidden;
+      box-shadow: var(--shadow); cursor: pointer; transition: box-shadow .2s;
+    }
+    .mini-card:hover { box-shadow: var(--shadow-lg); }
+    .mini-card img { width: 100%; height: 88px; object-fit: cover; display: block; }
+    .mini-card .mc-body { padding: 8px; }
+    .mc-en {
+      font-size: 12px; font-weight: 600;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px;
+    }
+    .mc-ar {
+      font-size: 12px; direction: rtl; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .mc-coords { font-size: 10px; color: var(--muted); margin-top: 3px; }
+
+    /* Leaflet popup */
+    .leaflet-popup-content { margin: 10px 12px; }
+    .map-popup { font-family: inherit; }
+    .map-popup img {
+      width: 100%; height: 110px; object-fit: cover;
+      border-radius: 7px; display: block; margin-bottom: 8px;
+    }
+    .mp-en { font-size: 13px; font-weight: 600; margin-bottom: 3px; line-height: 1.3; }
+    .mp-ar { font-size: 13px; direction: rtl; text-align: right; color: var(--muted); margin-bottom: 3px; }
+    .mp-coords { font-size: 11px; color: var(--muted); }
+
+    /* ── PROCESSING HINT ── */
+    .proc-hint {
+      grid-column: 1/-1; text-align: center;
+      padding: 24px 20px; color: var(--muted); font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+
+<header class="app-header">
+  <h1>Sign &amp; Location Extractor</h1>
+  <p>GPS coordinates + Arabic &amp; English business names from store photos</p>
+</header>
+
+<div class="container">
+
+  <!-- Upload -->
+  <div id="upload-section">
+    <div class="up-icon">&#127978;</div>
+    <h2>Drop store images here</h2>
+    <p class="sub-text">Select up to 100 photos &mdash; GPS and signboard text will be extracted automatically</p>
+    <button class="btn btn-primary" id="select-btn">Select Images</button>
+    <input type="file" id="file-input" accept="image/*" multiple>
+  </div>
+
+  <!-- Main (processing + results) -->
+  <div id="main-section">
+
+    <!-- Progress bar -->
+    <div id="progress-section">
+      <div class="prog-header">
+        <span class="label">Processing images&hellip;</span>
+        <span class="count" id="prog-count">0 / 0</span>
+      </div>
+      <div class="prog-track">
+        <div class="prog-fill" id="prog-fill"></div>
+      </div>
+      <div class="prog-file" id="prog-file"></div>
+    </div>
+
+    <!-- Controls (shown after done) -->
+    <div id="controls-section">
+      <div class="stats-bar">
+        <span class="stats-text" id="stats-text"></span>
+        <button class="btn btn-ghost" id="reset-btn">New Batch</button>
+      </div>
+      <div class="tab-bar">
+        <button class="tab-btn active" id="tab-cards">Cards</button>
+        <button class="tab-btn"        id="tab-map">Map</button>
+      </div>
+      <div class="filter-row">
+        <label class="filter-label">
+          <button class="pill-toggle" id="show-all-toggle" aria-pressed="false"></button>
+          Show images without detected signboards
+        </label>
+      </div>
+    </div>
+
+    <!-- Cards view -->
+    <div id="cards-view"></div>
+
+    <!-- Map view -->
+    <div id="map-view">
+      <div id="no-map-msg">
+        <span class="icon">&#128507;</span>
+        <p>No images with both GPS data and detected signboards found.</p>
+      </div>
+      <div id="map-el"></div>
+      <div id="map-sub-grid" class="map-sub-grid"></div>
+    </div>
+
+  </div>
+
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/exifr/dist/full.umd.js"></script>
+<script src="https://unpkg.com/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+'use strict';
+
+/* ─────────────────────── STATE ─────────────────────── */
+const state = {
+  results:    [],
+  showAll:    false,
+  tab:        'cards',
+  map:        null,
+  markers:    []
+};
+
+/* ─────────────────────── DOM ─────────────────────── */
+const $  = id => document.getElementById(id);
+const uploadSection   = $('upload-section');
+const fileInput       = $('file-input');
+const selectBtn       = $('select-btn');
+const mainSection     = $('main-section');
+const progressSection = $('progress-section');
+const controlsSection = $('controls-section');
+const progFill        = $('prog-fill');
+const progCount       = $('prog-count');
+const progFile        = $('prog-file');
+const statsText       = $('stats-text');
+const cardsView       = $('cards-view');
+const mapView         = $('map-view');
+const mapEl           = $('map-el');
+const mapSubGrid      = $('map-sub-grid');
+const noMapMsg        = $('no-map-msg');
+const showAllToggle   = $('show-all-toggle');
+const resetBtn        = $('reset-btn');
+
+/* ─────────────────────── EVENTS ─────────────────────── */
+selectBtn.addEventListener('click', () => fileInput.click());
+
+fileInput.addEventListener('change', e => {
+  const files = [...e.target.files].slice(0, 100);
+  if (files.length) startProcessing(files);
+});
+
+uploadSection.addEventListener('dragover', e => {
+  e.preventDefault();
+  uploadSection.classList.add('drag-over');
+});
+uploadSection.addEventListener('dragleave', () => {
+  uploadSection.classList.remove('drag-over');
+});
+uploadSection.addEventListener('drop', e => {
+  e.preventDefault();
+  uploadSection.classList.remove('drag-over');
+  const files = [...e.dataTransfer.files]
+    .filter(f => f.type.startsWith('image/'))
+    .slice(0, 100);
+  if (files.length) startProcessing(files);
+});
+
+$('tab-cards').addEventListener('click', () => switchTab('cards'));
+$('tab-map').addEventListener('click',   () => switchTab('map'));
+
+showAllToggle.addEventListener('click', () => {
+  state.showAll = !state.showAll;
+  showAllToggle.classList.toggle('on', state.showAll);
+  showAllToggle.setAttribute('aria-pressed', String(state.showAll));
+  refreshCardVisibility();
+});
+
+resetBtn.addEventListener('click', resetApp);
+
+/* ─────────────────────── PROCESSING ─────────────────────── */
+async function startProcessing(files) {
+  state.results = new Array(files.length).fill(null);
+  state.markers = [];
+
+  // Show processing UI
+  uploadSection.style.display   = 'none';
+  mainSection.style.display     = 'block';
+  progressSection.style.display = 'block';
+  controlsSection.style.display = 'none';
+  mapView.style.display         = 'none';
+  cardsView.style.display       = 'grid';
+  cardsView.innerHTML           = '';
+  mapSubGrid.innerHTML          = '';
+
+  setProgress(0, files.length);
+
+  // Processing hint inside card grid
+  const hint = document.createElement('div');
+  hint.className = 'proc-hint';
+  hint.id = 'proc-hint';
+  hint.textContent = 'Cards appear as each image is processed\u2026';
+  cardsView.appendChild(hint);
+
+  // Create Tesseract worker pool (up to 3)
+  const poolSize = Math.min(3, files.length);
+  let workers;
+  try {
+    workers = await Promise.all(
+      Array.from({ length: poolSize }, () =>
+        Tesseract.createWorker(['eng', 'ara'], 1)
+      )
+    );
+  } catch (err) {
+    console.warn('Multi-worker init failed, using single worker:', err);
+    workers = [await Tesseract.createWorker(['eng', 'ara'], 1)];
+  }
+
+  let nextIdx = 0;
+  let doneCount = 0;
+
+  async function runWorker(worker) {
+    while (nextIdx < files.length) {
+      const idx  = nextIdx++;
+      const file = files[idx];
+      progFile.textContent = 'Processing: ' + file.name;
+
+      let result;
+      try {
+        result = await processOneFile(file, worker);
+      } catch (err) {
+        console.error('Error on ' + file.name + ':', err);
+        result = {
+          imageUrl: URL.createObjectURL(file),
+          filename: file.name,
+          gps: null, english: '', arabic: '', hasSign: false
+        };
+      }
+
+      state.results[idx] = result;
+      doneCount++;
+      setProgress(doneCount, files.length);
+      appendCard(result, idx);
+    }
+  }
+
+  await Promise.all(workers.map(w => runWorker(w)));
+  await Promise.all(workers.map(w => w.terminate()));
+
+  // Finalize
+  progressSection.style.display = 'none';
+  controlsSection.style.display = 'block';
+  const hintEl = $('proc-hint');
+  if (hintEl) hintEl.remove();
+  updateStats();
+  buildMap();
+}
+
+async function processOneFile(file, worker) {
+  const imageUrl = URL.createObjectURL(file);
+
+  // GPS from EXIF
+  let gps = null;
+  try {
+    const raw = await exifr.gps(file);
+    if (raw && raw.latitude != null && raw.longitude != null) {
+      gps = { lat: raw.latitude, lng: raw.longitude };
+    }
+  } catch (_) { /* no EXIF GPS */ }
+
+  // OCR
+  let english = '', arabic = '', hasSign = false;
+  try {
+    const { data } = await worker.recognize(file);
+    const parsed  = splitText(data.text);
+    english = parsed.english;
+    arabic  = parsed.arabic;
+
+    const cleanLen = (english + arabic).replace(/\s/g, '').length;
+    // Require meaningful text length AND reasonable confidence
+    hasSign = cleanLen >= 4 && (data.confidence == null || data.confidence >= 20);
+  } catch (_) { /* OCR failed */ }
+
+  return { imageUrl, filename: file.name, gps, english, arabic, hasSign };
+}
+
+/* ─────────────────────── TEXT SPLITTING ─────────────────────── */
+function splitText(raw) {
+  if (!raw) return { english: '', arabic: '' };
+
+  const enLines = [];
+  const arLines = [];
+
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t) continue;
+
+    const arCount = (t.match(/[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/g) || []).length;
+    const enCount = (t.match(/[a-zA-Z]/g) || []).length;
+
+    if (arCount > 0 && arCount >= enCount) {
+      arLines.push(t);
+    } else if (enCount > 0) {
+      enLines.push(t);
+    }
+  }
+
+  return {
+    english: enLines.join(' ').trim(),
+    arabic:  arLines.join(' ').trim()
+  };
+}
+
+/* ─────────────────────── CARD RENDERING ─────────────────────── */
+function appendCard(result, idx) {
+  const card = buildCard(result, idx);
+  if (!result.hasSign && !state.showAll) card.style.display = 'none';
+  cardsView.appendChild(card);
+}
+
+function buildCard(result, idx) {
+  const { imageUrl, filename, gps, english, arabic, hasSign } = result;
+
+  const card = document.createElement('div');
+  card.className = 'result-card' + (hasSign ? '' : ' dimmed');
+  card.dataset.idx = idx;
+
+  // Thumbnail
+  const img = document.createElement('img');
+  img.className = 'card-img';
+  img.src = imageUrl;
+  img.alt = filename;
+  img.loading = 'lazy';
+  card.appendChild(img);
+
+  // Body
+  const body = document.createElement('div');
+  body.className = 'card-body';
+
+  // Filename
+  const fname = document.createElement('div');
+  fname.className = 'card-fname';
+  fname.textContent = filename;
+  body.appendChild(fname);
+
+  // Badges
+  const badges = document.createElement('div');
+  badges.className = 'badge-row';
+  const signBadge = document.createElement('span');
+  signBadge.className = 'badge ' + (hasSign ? 'badge-sign' : 'badge-nosign');
+  signBadge.textContent = hasSign ? 'Signboard detected' : 'No signboard';
+  badges.appendChild(signBadge);
+  if (!gps) {
+    const gpsBadge = document.createElement('span');
+    gpsBadge.className = 'badge badge-nogps';
+    gpsBadge.textContent = 'No GPS';
+    badges.appendChild(gpsBadge);
+  }
+  body.appendChild(badges);
+
+  // GPS row
+  body.appendChild(makeDataRow('GPS',
+    gps ? gps.lat.toFixed(6) + ',  ' + gps.lng.toFixed(6) : null,
+    false
+  ));
+
+  // English row
+  body.appendChild(makeDataRow('EN', english || null, false));
+
+  // Arabic row
+  body.appendChild(makeDataRow('AR', arabic || null, true));
+
+  card.appendChild(body);
+  return card;
+}
+
+function makeDataRow(label, value, rtl) {
+  const row = document.createElement('div');
+  row.className = 'data-row';
+
+  const lbl = document.createElement('span');
+  lbl.className = 'data-lbl';
+  lbl.textContent = label;
+
+  const val = document.createElement('span');
+  val.className = 'data-val' + (rtl ? ' rtl' : '');
+  if (value) {
+    val.textContent = value;
+  } else {
+    const em = document.createElement('span');
+    em.className = 'data-empty';
+    em.textContent = '\u2014';
+    val.appendChild(em);
+  }
+
+  row.appendChild(lbl);
+  row.appendChild(val);
+  return row;
+}
+
+function esc(s) {
+  return s
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/* ─────────────────────── CARD VISIBILITY ─────────────────────── */
+function refreshCardVisibility() {
+  document.querySelectorAll('#cards-view .result-card').forEach(card => {
+    const r = state.results[+card.dataset.idx];
+    if (!r) return;
+    card.style.display = (!r.hasSign && !state.showAll) ? 'none' : '';
+  });
+}
+
+/* ─────────────────────── STATS ─────────────────────── */
+function updateStats() {
+  const total  = state.results.filter(Boolean).length;
+  const signs  = state.results.filter(r => r?.hasSign).length;
+  const gpsHit = state.results.filter(r => r?.gps).length;
+  statsText.textContent =
+    total + ' images \u00b7 ' + signs + ' with signboards \u00b7 ' + gpsHit + ' with GPS';
+}
+
+/* ─────────────────────── PROGRESS ─────────────────────── */
+function setProgress(done, total) {
+  const pct = total > 0 ? Math.round(done / total * 100) : 0;
+  progFill.style.width  = pct + '%';
+  progCount.textContent = done + ' / ' + total;
+}
+
+/* ─────────────────────── MAP ─────────────────────── */
+function buildMap() {
+  if (state.map) { state.map.remove(); state.map = null; }
+  mapSubGrid.innerHTML = '';
+
+  const geoResults = state.results.filter(r => r?.gps && r.hasSign);
+
+  if (geoResults.length === 0) {
+    noMapMsg.style.display = 'flex';
+    mapEl.style.display    = 'none';
+    return;
+  }
+
+  noMapMsg.style.display = 'none';
+  mapEl.style.display    = '';
+
+  const map = L.map('map-el');
+  state.map = map;
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '\u00a9 <a href="https://openstreetmap.org">OpenStreetMap</a> contributors',
+    maxZoom: 19
+  }).addTo(map);
+
+  const bounds = [];
+
+  geoResults.forEach(r => {
+    bounds.push([r.gps.lat, r.gps.lng]);
+
+    const popup = [
+      '<div class="map-popup">',
+      '<img src="' + r.imageUrl + '" alt="' + esc(r.filename) + '"/>',
+      r.english ? '<div class="mp-en">' + esc(r.english) + '</div>' : '',
+      r.arabic  ? '<div class="mp-ar">' + esc(r.arabic)  + '</div>' : '',
+      '<div class="mp-coords">',
+      r.gps.lat.toFixed(5) + ', ' + r.gps.lng.toFixed(5),
+      '</div></div>'
+    ].join('');
+
+    const marker = L.marker([r.gps.lat, r.gps.lng])
+      .addTo(map)
+      .bindPopup(popup, { maxWidth: 220 });
+
+    state.markers.push(marker);
+
+    // Mini card below the map
+    const mc = document.createElement('div');
+    mc.className = 'mini-card';
+    mc.innerHTML = [
+      '<img src="' + r.imageUrl + '" alt="' + esc(r.filename) + '" loading="lazy"/>',
+      '<div class="mc-body">',
+      '<div class="mc-en">' + esc((r.english || r.filename).substring(0, 36)) + '</div>',
+      r.arabic ? '<div class="mc-ar">' + esc(r.arabic.substring(0, 36)) + '</div>' : '',
+      '<div class="mc-coords">' + r.gps.lat.toFixed(5) + ', ' + r.gps.lng.toFixed(5) + '</div>',
+      '</div>'
+    ].join('');
+    mc.addEventListener('click', () => {
+      map.setView([r.gps.lat, r.gps.lng], 17, { animate: true });
+      setTimeout(() => marker.openPopup(), 300);
+    });
+    mapSubGrid.appendChild(mc);
+  });
+
+  map.fitBounds(bounds, { padding: [32, 32] });
+}
+
+/* ─────────────────────── TABS ─────────────────────── */
+function switchTab(tab) {
+  state.tab = tab;
+  $('tab-cards').classList.toggle('active', tab === 'cards');
+  $('tab-map').classList.toggle('active',   tab === 'map');
+  cardsView.style.display = tab === 'cards' ? 'grid'  : 'none';
+  mapView.style.display   = tab === 'map'   ? 'block' : 'none';
+  if (tab === 'map' && state.map) {
+    setTimeout(() => state.map.invalidateSize(), 60);
+  }
+}
+
+/* ─────────────────────── RESET ─────────────────────── */
+function resetApp() {
+  state.results = [];
+  state.markers = [];
+  state.showAll = false;
+  state.tab     = 'cards';
+
+  if (state.map) { state.map.remove(); state.map = null; }
+
+  showAllToggle.classList.remove('on');
+  showAllToggle.setAttribute('aria-pressed', 'false');
+  $('tab-cards').classList.add('active');
+  $('tab-map').classList.remove('active');
+
+  uploadSection.style.display   = 'block';
+  mainSection.style.display     = 'none';
+  progressSection.style.display = 'block';
+  controlsSection.style.display = 'none';
+  mapView.style.display         = 'none';
+  cardsView.style.display       = 'grid';
+  cardsView.innerHTML           = '';
+  mapSubGrid.innerHTML          = '';
+  fileInput.value               = '';
+}
+</script>
+</body>
+</html>
